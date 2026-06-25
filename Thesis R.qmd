@@ -1,0 +1,839 @@
+---
+title: "Thesis"
+format: html
+editor: visual
+editor_options: 
+  chunk_output_type: console
+---
+
+## Setup workspace
+
+```{r}
+#set working directory
+setwd("C:/Users/tomsp/OneDrive/Documents/R_files/Thesis")
+#load all packages (left over from previous document)
+library(readxl)
+library(ggplot2)
+library(rstatix)
+library(ggcorrplot)
+library(EFAtools)
+library(dplyr)
+library(Hmisc)
+library(haven)
+library(tidyverse)
+library(readr)
+library(ggh4x)
+library(corrplot)
+
+#load data
+Data_Thesis <- read_excel("thesis data.xlsx")
+attach(Data_Thesis)
+
+
+```
+
+## Descriptive stats. The first thing to do is to get some descriptive statistics of each plot, site and indicator
+
+#### Get data into numeric and character format
+
+```{r}
+i <- c(5:7)  
+Data_Thesis[, i] <- apply(Data_Thesis[, i], 2, function(x) as.numeric(as.character(x)))
+                 
+sapply(Data_Thesis, class)
+```
+
+# Subq1
+
+#### pH
+
+```{r}
+#load viridis to get colourblind friendly colours
+library(viridis)
+
+
+#then plot in a bar chart using ggplot
+Data_Thesis |> 
+  filter(`sample type` == "soil") |>
+  ggplot(data = Data_Thesis, mapping = aes(x = `soil depth`, y = `pH`, fill = `soil depth`)) +
+  geom_boxplot(width = 0.5)+
+  facet_wrap(~`sample location`, nrow = 1) +
+   geom_jitter(width = 0.1, height = 0, shape = 1)+
+  scale_fill_viridis(discrete = TRUE, option = "H", alpha = 0.5)+
+  theme_bw()
+
+#there seems to be an outlier in the organic set. this corresponds to row 9 which also has a extremely high EC value. It seems safe to assume that this observation can be removed
+
+Data_Thesis_2 <- Data_Thesis[-9,]
+
+#first rename the EC collumn
+Data_thesis_2 <- Data_Thesis_2 |> 
+  rename(`EC(µS/cm)` = `EC(micro siemens/cm)`)
+
+
+#get mean pH by farm type
+Data_thesis_mean_pH<- Data_Thesis_2|> 
+   filter(`sample type` == "soil") |> 
+   select(`sample type`, `sample location`,`soil depth`, `pH`) |> 
+  group_by(`sample location`) |> 
+  mutate(mean_pH = mean(`pH`))
+
+#now replot graph
+
+ggplot(data = Data_thesis_mean_pH, mapping = aes(x = `soil depth`, y = `pH`, fill = `soil depth`)) +
+  geom_boxplot(width = 0.5)+
+  facet_wrap(~`sample location`, nrow = 1) +
+   geom_jitter(width = 0.1, height = 0, shape = 1)+
+  scale_fill_viridis(discrete = TRUE, option = "H", alpha = 0.5)+
+  theme_bw()  
+  
+```
+
+### Nitrate
+
+```{r}
+#get mean nitrate per location
+Data_mean_N<- Data_Thesis_2|> 
+   filter(`sample type` == "soil") |> #filter out water
+   select(`sample type`, `sample location`,`soil depth`, `Nitrate(mg/l)`) |> 
+  group_by(`sample location`, `soil depth`) |> #make it so it takes the mean of every different location
+  mutate(mean_N = mean(`Nitrate(mg/l)`))
+
+#now plot the data
+ggplot(data = Data_mean_N, mapping = aes(x = `soil depth`, y = `Nitrate(mg/l)`, fill = `soil depth`)) +
+  geom_boxplot(width = 0.5)+
+  facet_wrap(~`sample location`, nrow = 1) +
+   geom_jitter(width = 0.1, height = 0, shape = 1)+
+  scale_fill_viridis(discrete = TRUE, option = "H", alpha = 0.5)+
+  theme_bw()
+```
+
+### And for EC
+
+```{r}
+#get mean nitrate per location
+Data_mean_EC<- Data_Thesis_2|> 
+   filter(`sample type` == "soil") |> 
+   select(`sample type`, `sample location`,`soil depth`, `EC(micro siemens/cm)`) |> 
+  group_by(`sample location`) |> 
+  mutate(mean_N = mean(`EC(micro siemens/cm)`))
+
+ggplot(data = Data_mean_EC, mapping = aes(x = `soil depth`, y = `EC(micro siemens/cm)`, fill = `soil depth`)) +
+  geom_boxplot(width = 0.5)+
+  facet_wrap(~`sample location`, nrow = 1) +
+   geom_jitter(width = 0.1, height = 0, shape = 1)+
+  scale_fill_viridis(discrete = TRUE, option = "H", alpha = 0.5)+
+  theme_bw()
+```
+
+## Now to do statistics
+
+```{r}
+#fist we have to do an anova using soil depth and site location as explanatory variables and the 3 soil health indicators as dependent variables. That means doing 3 anovas
+
+#rename all the variables so the right names are used
+Data_thesis_3 <- Data_thesis_2 |> 
+  rename(`Agricultural system` = `sample location`)
+
+Data_soil <- Data_thesis_3 |> 
+  filter(`sample type` == "soil")
+Data_water <- Data_thesis_3 |> 
+  filter(`sample type` == "water")
+
+Data_water_long <- Data_water %>%
+  pivot_longer(
+    cols = c(`pH`, `Nitrate(mg/l)`, `EC(µS/cm)`),
+    names_to = "indicator",
+    values_to = "value"
+  )
+#first assign factors to the 2 explanatory variables
+data
+
+model_pH <- aov(pH ~ `soil depth`*`Agricultural system`,
+                data = Data_soil)
+
+summary(model_pH)
+
+#I accidentally deleted the data so I already know that the test passes the assumptions but I'll be good and rewrite it anyway
+
+#first normality
+
+Data_soil$pH_residuals <- residuals(model_pH)
+shapiro.test(Data_soil$pH_residuals)
+#p-value of 0.3139 so normally distributed
+
+#next homoscedasticity
+Data_soil$pH_fitted <- fitted(model_pH)
+
+ggplot(Data_soil, aes(x = pH_fitted,
+                 y = pH_residuals)) +   
+    geom_point() + #Add points to the plot   
+    geom_hline(yintercept = 0,              
+               linetype = "dashed")+ #Add horizontal dashed line at y=0   
+    theme_bw() +   
+    xlab("Fitted values")+   
+    ylab("Residuals")+   
+    ggtitle("Residual plot")
+
+
+#now to perform a post hoc test using the emmeans package
+library(emmeans)
+
+table_site_pH <- summary(emmeans(object = model_pH, 
+                         specs = c("Agricultural system"), 
+                         contr = "pairwise"), 
+         type="response")
+table_site_pH
+
+```
+
+### now for nitrate
+
+```{r}
+#get the model
+model_N <- aov(`Nitrate(mg/l)` ~ `soil depth`*`Agricultural system`,data = Data_soil)
+
+summary(model_N)
+
+#do assumptions
+#first normality
+Data_soil$N_residuals <- residuals(model_N)
+shapiro.test(Data_soil$N_residuals)
+
+#p-value of 0.0000237 which means that we have to switch over to a GLM, but firs we have to check homoscedasticity
+
+Data_soil$N_fitted <- fitted(model_N)
+
+ggplot(Data_soil, aes(x = N_fitted,
+                 y = N_residuals)) +   
+    geom_point() + #Add points to the plot   
+    geom_hline(yintercept = 0,              
+               linetype = "dashed")+ #Add horizontal dashed line at y=0   
+    theme_bw() +   
+    xlab("Fitted values")+   
+    ylab("Residuals")+   
+    ggtitle("Residual plot")
+
+#use GLM
+model_N2 <- glm(`Nitrate(mg/l)` ~ `soil depth`*`Agricultural system`, data = Data_soil, family = Gamma (link = "log"))
+
+#check anova
+library(car)
+anovN <- Anova(model_N2)
+anovN
+#check homoscedasticity
+plot <- data.frame(predicted = predict(model_N2),
+                   residuals = residuals(model_N2)) |> 
+        ggplot(aes(x=predicted,
+                 y=residuals))+
+        geom_point()+
+        geom_hline(yintercept = 0,
+                   colour = "red",
+                   linetype = 2)+
+        theme_bw()+
+        xlab("Predicted values")+
+        ylab("Pearson residuals")+
+        theme(axis.title.x = element_text(margin = margin(t=10)),
+              axis.title.y = element_text(margin = margin(r=10)),
+              axis.text = element_text(colour="black"))
+
+plot
+
+#now on to the post hoc test
+
+table_N <- emmeans(model_N2,~`Agricultural system`*`soil depth`)
+
+summary(table_N)
+
+pairs(table_N)
+```
+
+### next for EC
+
+```{r}
+#get the model
+model_EC <- aov(`EC(µS/cm)` ~ `soil depth`*`Agricultural system`,data = Data_soil)
+
+summary(model_EC)
+
+#do assumptions
+#first normality
+Data_soil$EC_residuals <- residuals(model_EC)
+shapiro.test(Data_soil$EC_residuals)
+#p-value of 0.7765 so that means normal distribution 
+
+Data_soil$EC_fitted <- fitted(model_EC)
+
+ggplot(Data_soil, aes(x = EC_fitted,
+                 y = EC_residuals)) +   
+    geom_point() + #Add points to the plot   
+    geom_hline(yintercept = 0,              
+               linetype = "dashed")+ #Add horizontal dashed line at y=0   
+    theme_bw() +   
+    xlab("Fitted values")+   
+    ylab("Residuals")+   
+    ggtitle("Residual plot")
+
+#not homoscedastic so we use a glm
+
+model_EC2 <- glm(`EC(µS/cm)` ~ `soil depth`*`Agricultural system`, data = Data_soil, family = Gamma (link = "log"))
+
+#next an anova
+anovEC <- Anova(model_EC2)
+anovEC
+#check homoscedasticity again
+plotEC <- data.frame(predicted = predict(model_EC2),
+                   residuals = residuals(model_EC2)) |> 
+        ggplot(aes(x=predicted,
+                 y=residuals))+
+        geom_point()+
+        geom_hline(yintercept = 0,
+                   colour = "red",
+                   linetype = 2)+
+        theme_bw()+
+        xlab("Predicted values")+
+        ylab("Pearson residuals")+
+        theme(axis.title.x = element_text(margin = margin(t=10)),
+              axis.title.y = element_text(margin = margin(r=10)),
+              axis.text = element_text(colour="black"))
+plotEC
+
+#We have a significant interaction term, therefore we should investigate the simple main effect
+
+## this means that we should look at the differences between soils for every soil depth
+
+dat10 <- subset(Data_soil, `soil depth` == "10cm")
+dat20 <- subset(Data_soil, `soil depth` == "20cm")
+dat30 <- subset(Data_soil, `soil depth` == "30cm")
+
+#first for 10cm
+model10 <- glm(`EC(µS/cm)`~ `Agricultural system`, dat10, family = Gamma (link = "log"))
+
+table_10 <- emmeans(model10,~`Agricultural system`)
+pairs(table_10)
+
+#then for 20cm
+model20 <- glm(`EC(µS/cm)`~ `Agricultural system`, dat20, family = Gamma (link = "log"))
+
+table_20 <- emmeans(model20,~`Agricultural system`)
+pairs(table_20)
+
+#then for 30cm
+model30 <- glm(`EC(µS/cm)`~ `Agricultural system`, dat30, family = Gamma (link = "log"))
+
+table_30 <- emmeans(model30,~`Agricultural system`)
+pairs(table_30)
+```
+
+## Plotting of soil data
+
+```{r}
+#first get the letters to add to the pannel. Because we determined that the interaction was not significant, we can just add different letters above the differing soil depths and letters above the different farm types
+depth_emm_pH <- emmeans(model_pH, ~ `soil depth`)
+
+pw <- pairs(depth_emm_pH, adjust = "tukey")
+
+pw
+
+type_emm_pH <- emmeans(model_pH, ~ `Agricultural system`)
+
+tpH <- pairs(type_emm_pH, adjust = "tukey")
+
+tpH
+#now replot by first adding a dataframe
+
+combined_letters_pH_soil <- data.frame(
+  `Agricultural system` = rep(c("agroforestry", "conventional", "dairy", "organic"), times = 3),
+  `soil depth` = rep(c("10cm", "20cm", "30cm"), each = 4),
+  farm_letter = rep(c("a", "b", "c", "a"), times = 3),
+  depth_letter = rep(c("A", "B", "B"), each = 4),
+  y = 8.5,
+  check.names = FALSE
+)
+
+combined_letters_pH_soil$label <- paste0(combined_letters_pH_soil$farm_letter,                  combined_letters_pH_soil$depth_letter)
+
+#now map data 
+ggplot(data = Data_soil,
+       mapping = aes(x = `Agricultural system`,
+                     y = `pH`,
+                     fill = `Agricultural system`)) +
+  geom_boxplot(width = 0.5) +
+  geom_jitter(width = 0.1,
+              height = 0,
+              shape = 1) +
+  facet_wrap(~`soil depth`, nrow = 1) +
+  scale_x_discrete(drop = FALSE,
+                   labels = c("agroforestry" = "A",
+                              "conventional" = "C",
+                              "dairy" = "D",
+                              "organic" = "O")) +
+  geom_text(
+    data = combined_letters_pH_soil,
+    aes(x = `Agricultural system`,
+        y = y,
+        label = label),
+    inherit.aes = FALSE,
+    size = 5
+  ) +
+  scale_fill_viridis(discrete = TRUE,
+                     option = "H",
+                     alpha = 0.5) +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+## Boxplot nitrate
+
+```{r}
+#first get the letters
+depth_emm_N <- emmeans(model_N2, ~ `soil depth`)
+
+pw_N <- pairs(depth_emm_N, adjust = "tukey")
+
+pw_N
+
+type_emm_N <- emmeans(model_N2, ~ `Agricultural system`)
+
+tN <- pairs(type_emm_N, adjust = "tukey")
+
+tN
+
+# we do the same for nitrate as we do for pH, which is to first get the letters into a dataframe so that we can then apply it to the ggplot
+combined_letters_N_soil <- data.frame(
+  `Agricultural system` = rep(c("agroforestry", "conventional", "dairy", "organic"), times = 3),
+  `soil depth` = rep(c("10cm", "20cm", "30cm"), each = 4),
+  farm_letter = rep(c("ab", "a", "ab", "b"), times = 3),
+  depth_letter = rep(c("A", "B", "B"), each = 4),
+  y = 12,
+  check.names = FALSE
+)
+
+#combine the letters toghether so they appear on one line
+combined_letters_N_soil$label <- paste0(combined_letters_N_soil$farm_letter,                  combined_letters_N_soil$depth_letter)
+
+#now we plot the data
+ggplot(data = Data_soil,
+       mapping = aes(x = `Agricultural system`,
+                     y = `Nitrate(mg/l)`,
+                     fill = `Agricultural system`)) +
+  geom_boxplot(width = 0.5) +
+  geom_jitter(width = 0.1,
+              height = 0,
+              shape = 1) +
+  facet_wrap(~`soil depth`, nrow = 1) +
+  scale_x_discrete(drop = FALSE,
+                   labels = c("agroforestry" = "A",
+                              "conventional" = "C",
+                              "dairy" = "D",
+                              "organic" = "O")) +
+  geom_text(
+    data = combined_letters_N_soil,
+    aes(x = `Agricultural system`,
+        y = y,
+        label = label),
+    inherit.aes = FALSE,
+    size = 5
+  ) +
+  scale_fill_viridis(discrete = TRUE,
+                     option = "H",
+                     alpha = 0.5) +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+#### EC
+
+```{r}
+#we again get the letters into the system
+combined_letters_EC_soil <- data.frame(
+  `Agricultural system` = rep(c("agroforestry", "conventional", "dairy", "organic"), times = 3),
+  `soil depth` = rep(c("10cm", "20cm", "30cm"), each = 4),
+  farm_letter = c("a", "a", "a", "a",     # 10cm
+                  "a", "a", "a", "a",    # 20cm
+                  "a", "b", "a", "b"),   # 30cm
+  y = 130,
+  check.names = FALSE
+)
+
+#plot the data
+ggplot(data = Data_soil,
+       mapping = aes(x = `Agricultural system`,
+                     y = `EC(µS/cm)`,
+                     fill = `Agricultural system`)) +
+  geom_boxplot(width = 0.5) +
+  geom_jitter(width = 0.1,
+              height = 0,
+              shape = 1) +
+  facet_wrap(~`soil depth`, nrow = 1) +
+  scale_x_discrete(drop = FALSE,
+                   labels = c("agroforestry" = "A",
+                              "conventional" = "C",
+                              "dairy" = "D",
+                              "organic" = "O")) +
+  geom_text(
+    data = combined_letters_EC_soil,
+    aes(x = `Agricultural system`,
+        y = y,
+        label = `farm_letter`),
+    inherit.aes = FALSE,
+    size = 5
+  ) +
+  scale_fill_viridis(discrete = TRUE,
+                     option = "H",
+                     alpha = 0.5) +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+# Subq 2 Water interaction
+
+```{r}
+water_letters <- data.frame(
+  `Agricultural system` = rep(c("conventional", "dairy", "organic"), times = 3),
+  indicator = rep(c("EC(µS/cm)", "Nitrate(mg/l)", "pH"), each = 3),
+  label = c("A", "B", "C",   # EC
+            "A", "A", "A",   # Nitrate
+            "A", "B", "B"),  # pH
+  check.names = FALSE)
+
+# Set y positions per indicator
+max_EC_water<- max(Data_water_long$value[Data_water_long$indicator == "EC(µS/cm)"], na.rm = TRUE)
+max_N_water <- max(Data_water_long$value[Data_water_long$indicator == "Nitrate(mg/l)"], na.rm = TRUE)
+max_pH_water    <- max(Data_water_long$value[Data_water_long$indicator == "pH"], na.rm = TRUE)
+
+water_letters$y <- ifelse(water_letters$indicator == "EC(µS/cm)", max_EC_water + 50,
+                   ifelse(water_letters$indicator == "Nitrate(mg/l)", max_N_water + 0.3,
+                          max_pH_water + 0.3))
+#first we make a boxplot whereby we include all three indicators for water
+
+#next we make a boxplot. First pivot longer so we can perform facet wrap in the boxplot
+
+
+Data_water_long <- Data_water %>%
+  pivot_longer(
+    cols = c(`pH`, `Nitrate(mg/l)`, `EC(µS/cm)`),
+    names_to = "indicator",
+    values_to = "value"
+  )
+
+#next we make the boxplot
+ggplot(data = Data_water_long %>% filter(`Agricultural system` != "agroforestry"),
+       mapping = aes(x = `Agricultural system`,
+                     y = value,
+                     fill = `Agricultural system`)) +
+  geom_boxplot(width = 0.5) +
+  geom_jitter(width = 0.1, height = 0, shape = 1) +
+  facet_wrap(~indicator, nrow = 1, scales = "free_y") +
+  geom_text(
+    data = water_letters,
+    aes(x = `Agricultural system`,
+        y = y,
+        label = label),
+    inherit.aes = FALSE,
+    size = 5
+  ) +
+  scale_x_discrete(
+    drop = TRUE,
+    labels = c("conventional" = "C",
+               "dairy" = "D",
+               "organic" = "O")
+  ) +
+  scale_fill_viridis(
+    discrete = TRUE,
+    option = "H",
+    alpha = 0.5
+  ) +
+  theme_bw()
+```
+
+## Water statistics
+
+#### pH
+
+```{r}
+#just one explanatory variable so just a one way anova for the three types
+
+#because only 3 observations per group we can't do a normality test, we'll still test for homoscedasticity
+
+modelW_pH <- lm(`pH`~ `Agricultural system`, Data_water)
+
+#check now
+plotW_pH <- data.frame(predicted = predict(modelW_pH),
+                   residuals = residuals(modelW_pH)) |> 
+        ggplot(aes(x=predicted,
+                 y=residuals))+
+        geom_point()+
+        geom_hline(yintercept = 0,
+                   colour = "red",
+                   linetype = 2)+
+        theme_bw()+
+        xlab("Predicted values")+
+        ylab("Residuals")+
+        theme(axis.title.x = element_text(margin = margin(t=10)),
+              axis.title.y = element_text(margin = margin(r=10)),
+              axis.text = element_text(colour="black"))
+plotW_pH
+
+#can't really say but will just fit GLM just in case
+
+modelW_pH2 <- glm(`pH` ~ `Agricultural system`, Data_water, 
+                  family = Gamma(link = "log"))
+
+summary(modelW_pH2)
+
+#now a post hoc
+
+emm_W_pH <- emmeans(modelW_pH2, ~ `Agricultural system`)
+pairs(emm_W_pH, adjust = "tukey")
+```
+
+#### Nitrate
+
+```{r}
+modelW_N <- lm(`Nitrate(mg/l)`~ `Agricultural system`, Data_water)
+
+#check now
+plotW_N <- data.frame(predicted = predict(modelW_N),
+                   residuals = residuals(modelW_N)) |> 
+        ggplot(aes(x=predicted,
+                 y=residuals))+
+        geom_point()+
+        geom_hline(yintercept = 0,
+                   colour = "red",
+                   linetype = 2)+
+        theme_bw()+
+        xlab("Predicted values")+
+        ylab("Residuals")+
+        theme(axis.title.x = element_text(margin = margin(t=10)),
+              axis.title.y = element_text(margin = margin(r=10)),
+              axis.text = element_text(colour="black"))
+plotW_N
+
+#appears to be homoscedastic so just lm would suffice
+
+summary(modelW_N)
+
+#now a post hoc
+
+emm_W_N <- emmeans(modelW_N, ~ `Agricultural system`)
+pairs(emm_W_N, adjust = "tukey")
+```
+
+#### EC
+
+```{r}
+modelW_EC <- lm(`EC(µS/cm)`~ `Agricultural system`, Data_water)
+
+#check now
+plotW_EC <- data.frame(predicted = predict(modelW_EC),
+                   residuals = residuals(modelW_EC)) |> 
+        ggplot(aes(x=predicted,
+                 y=residuals))+
+        geom_point()+
+        geom_hline(yintercept = 0,
+                   colour = "red",
+                   linetype = 2)+
+        theme_bw()+
+        xlab("Predicted values")+
+        ylab("Residuals")+
+        theme(axis.title.x = element_text(margin = margin(t=10)),
+              axis.title.y = element_text(margin = margin(r=10)),
+              axis.text = element_text(colour="black"))
+plotW_EC
+
+#homoscedasticity is unclear so we'll just use a GLM
+
+modelW_EC2 <- glm(`EC(µS/cm)` ~ `Agricultural system`, Data_water, 
+                  family = Gamma(link = "log"))
+
+summary(modelW_EC2)
+
+#now a post hoc
+
+emm_W_EC <- emmeans(modelW_EC2, ~ `Agricultural system`)
+pairs(emm_W_EC, adjust = "tukey")
+```
+
+### Final Boxplot Water
+
+```{r}
+#first add text per pannel
+water_letters <- data.frame(
+  `Agricultural system` = rep(c("conventional", "dairy", "organic"), times = 3),
+  indicator = rep(c("pH", "Nitrate(mg/l)", "EC(µS/cm)"), each = 3),
+  label = c("A", "B", "B",   # pH
+            "A", "A", "A",   # Nitrate
+            "A", "B", "C"),  # EC
+  check.names = FALSE
+)
+
+#next make it so that they sit above the pannels
+max_pH_water <- max(Data_water$`pH`, na.rm = TRUE)
+max_N_water  <- max(Data_water$`Nitrate(mg/l)`, na.rm = TRUE)
+max_EC_water <- max(Data_water$`EC(µS/cm)`, na.rm = TRUE)
+
+water_letters$y <- ifelse(water_letters$indicator == "pH", max_pH_water + 0.4,
+                   ifelse(water_letters$indicator == "Nitrate(mg/l)", max_N_water + 0.2,
+                          max_EC_water + 100))
+
+#and finally plot the water data
+ggplot(data = Data_water_long,
+       mapping = aes(x = `Agricultural system`,
+                     y = value,
+                     fill = `Agricultural system`)) +
+  geom_boxplot(width = 0.5) +
+  geom_jitter(width = 0.1, height = 0, shape = 1) +
+  facet_wrap(~indicator, nrow = 1, scales = "free_y") +
+  scale_x_discrete(drop = FALSE,
+                   labels = c("agroforestry" = "A",
+                              "conventional" = "C",
+                              "dairy" = "D",
+                              "organic" = "O")) +
+  annotate("text", x = "agroforestry", y = 0,
+           label = "No data", size = 4, colour = "grey40", fontface = "italic") +
+  geom_text(
+    data = water_letters,
+    aes(x = `Agricultural system`,
+        y = y,
+        label = label),
+    inherit.aes = FALSE,
+    size = 5
+  ) +
+  scale_fill_viridis(discrete = TRUE, option = "H", alpha = 0.5) +
+      labs(
+  title = "Water quality indicators across farm types"
+)+
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5))
+```
+
+# Subq 3 correlation water and
+
+### plot
+
+```{r}
+#First get a scatter plot for the 3 different indicators
+
+#wrap data long
+
+Data_long <- Data_thesis_3 %>%
+  pivot_longer(
+    cols = c(`pH`, `Nitrate(mg/l)`, `EC(µS/cm)`),
+    names_to = "indicator",
+    values_to = "value"
+  )
+
+#next pivot wider to seperate soil and water value
+Data_combined <- Data_long %>%
+  pivot_wider(
+    names_from = `sample type`,
+    values_from = value
+  )
+
+soil_data <- Data_combined %>%
+  filter(`soil depth` != "N/A") %>%
+  group_by(`Agricultural system`, plot, indicator) %>%
+  summarise(soil = mean(soil, na.rm = TRUE), .groups = "drop")
+
+water_data <- Data_combined %>%
+  filter(`soil depth` == "N/A") %>%
+  select(`Agricultural system`, plot, indicator, water)
+
+Data_scatter <- left_join(soil_data, water_data, by = c("Agricultural system", "plot", "indicator"))
+#now make scatterplot
+
+ggplot(Data_scatter, aes(x = soil, y = water, colour = `Agricultural system`)) +
+  geom_point() +
+  geom_smooth(method = "lm", se = FALSE) +
+  facet_wrap(~indicator, nrow = 1, scales = "free") +
+  scale_colour_viridis(discrete = TRUE, option = "H") +
+  labs(
+    x = "Mean soil value",
+    y = "Water value",
+    colour = "Farm type"
+  ) +
+  theme_bw() +
+  theme(plot.title = element_text(hjust = 0.5))
+
+```
+
+### Correlation matrix
+
+```{r}
+# Combine soil and water into one data frame, averaged soil across depths
+soil_avg <- Data_thesis_3 %>%
+  filter(`sample type` == "soil", plot %in% c("A", "B", "C")) %>%
+  group_by(plot, `Agricultural system`) %>%
+  summarise(across(c(`pH`, `Nitrate(mg/l)`, `EC(µS/cm)`),
+                   mean, na.rm = TRUE), .groups = "drop") %>%
+  rename(soil_pH = `pH`, 
+         `soil_Nitrate(mg/l)` = `Nitrate(mg/l)`, 
+         `soil_EC(µS/cm)` = `EC(µS/cm)`)
+
+water_avg <- Data_thesis_3 %>%
+  filter(`sample type` == "water", !is.na(pH)) %>%
+  select(plot, `Agricultural system`, `pH`, `Nitrate(mg/l)`, `EC(µS/cm)`) %>%
+  rename(water_pH = `pH`,
+         `water_Nitrate(mg/l)` = `Nitrate(mg/l)`,
+         `water_EC(µS/cm)` = `EC(µS/cm)`)
+
+# Join soil and water by plot and farm type
+combined <- left_join(soil_avg, water_avg, by = c("plot", "Agricultural system"))
+
+# Run correlation matrix per farm type and plot
+farm_types <- c("conventional", "dairy", "organic")
+
+par(mfrow = c(1, 3))  # arrange 3 plots side by side
+
+for (farm in farm_types) {
+  farm_data <- combined %>%
+    filter(`Agricultural system` == farm) %>%
+    select(soil_pH, `soil_Nitrate(mg/l)`, `soil_EC(µS/cm)`,
+           water_pH, `water_Nitrate(mg/l)`, `water_EC(µS/cm)`)
+  
+  corr_mat <- cor(farm_data, use = "pairwise.complete.obs", method = "pearson")
+  p_mat    <- cor_pvalues(farm_data)
+  
+  corrplot(corr_mat,
+           method = "color",
+           tl.cex = 0.6,
+           tl.col = "black",
+           p.mat = p_mat,
+           sig.level = 0.05,
+           insig = "blank",
+           title = farm,
+           mar = c(0, 0, 2, 0))
+}
+```
+
+### Now to show correlations
+
+```{r}
+for (farm in farm_types) {
+  farm_data <- combined %>%
+    filter(`Agricultural system` == farm) %>%
+    select(soil_pH, `soil_Nitrate(mg/l)`, `soil_EC(µS/cm)`,
+           water_pH, `water_Nitrate(mg/l)`, `water_EC(µS/cm)`)
+  
+  corr_mat <- cor(farm_data, use = "pairwise.complete.obs", method = "pearson")
+  p_mat    <- cor_pvalues(farm_data)
+  
+  # Convert to long format, keep only upper triangle to avoid duplicates
+  corr_long <- as.data.frame(corr_mat) %>%
+    rownames_to_column("var1") %>%
+    pivot_longer(-var1, names_to = "var2", values_to = "r") %>%
+    left_join(
+      as.data.frame(p_mat) %>%
+        rownames_to_column("var1") %>%
+        pivot_longer(-var1, names_to = "var2", values_to = "p"),
+      by = c("var1", "var2")
+    ) %>%
+    filter(var1 < var2) %>%  # remove duplicates and diagonal
+    mutate(r = round(r, 3), p = round(p, 3)) %>%
+    arrange(p)
+  
+  cat("\n====", farm, "====\n")
+  print(corr_long)
+}
+```
